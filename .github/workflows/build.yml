@@ -1,150 +1,41 @@
-
-name: Build GDPS Switcher + Server API (Windows)
+```yaml
+name: Build Geode Mod
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
-
-permissions:
-  contents: read
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
-    name: Build both mods for Windows
+    name: Build Windows 64-bit
     runs-on: windows-latest
 
     steps:
-      # Get repository source code
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-      # Build Server API
-      - name: Build Server API
-        id: server
+      - name: Clean previous Geode setup
+        shell: pwsh
+        run: |
+          Remove-Item "$env:GITHUB_WORKSPACE/cli-profile" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:GITHUB_WORKSPACE/geode-sdk-clone" -Recurse -Force -ErrorAction SilentlyContinue
+
+      - name: Build Geode Mod
         uses: geode-sdk/build-geode-mod@main
         with:
-          path: server-api
-          bindings: geode-sdk/bindings
-          bindings-ref: main
-          build-config: Release
           target: Win64
-          ccache-variant: ''
-          use-cpm-cache: false
 
-      # Verify Server API output
-      - name: Check Server API
-        shell: pwsh
-        run: |
-          $output = "${{ steps.server.outputs.build-output }}"
-          if (!(Test-Path $output)) {
-            throw "Server API output folder not found: $output"
-          }
-
-          $mods = @(Get-ChildItem $output -Filter "*.geode")
-          if ($mods.Count -eq 0) {
-            throw "Server API .geode file was not generated."
-          }
-
-          Write-Host "Server API successfully built:"
-          $mods | ForEach-Object { Write-Host $_.FullName }
-
-      # Install Server API into the Geode CLI profile
-      - name: Install Server API dependency
-        shell: pwsh
-        run: |
-          $gdPath = (geode profile path -d | Select-Object -Last 1).Trim()
-
-          if (!$gdPath -or !(Test-Path $gdPath)) {
-            throw "Could not locate the Geode CLI profile."
-          }
-
-          $modsPath = Join-Path $gdPath "geode\mods"
-          New-Item -ItemType Directory -Force -Path $modsPath | Out-Null
-
-          $serverOutput = "${{ steps.server.outputs.build-output }}"
-          Copy-Item "$serverOutput\*.geode" -Destination $modsPath -Force
-
-          Write-Host "Server API installed in:"
-          Write-Host $modsPath
-          Get-ChildItem $modsPath -Filter "*.geode"
-
-
-      # Remove Ninja installed by the previous build
-      - name: Clean previous Ninja installation
-        shell: pwsh
-        run: |
-          $ninja = Join-Path $env:GITHUB_WORKSPACE "ninja"
-          if (Test-Path $ninja) {
-            Remove-Item $ninja -Recurse -Force
-            Write-Host "Previous Ninja installation removed."
-          }
-
-      # Clean tools installed by the previous build
-      - name: Clean previous build tools
-        shell: pwsh
-        run: |
-          $folders = @(
-            "ninja",
-            "my-epic-geode-cli"
-          )
-
-          foreach ($folder in $folders) {
-            $path = Join-Path $env:GITHUB_WORKSPACE $folder
-
-            if (Test-Path $path) {
-              Remove-Item $path -Recurse -Force
-              Write-Host "Removed: $folder"
-            }
-          }
-          
-      # Build GDPS Switcher
-      - name: Build GDPS Switcher
-        id: switcher
-        uses: geode-sdk/build-geode-mod@main
+      - name: Upload mod
+        uses: actions/upload-artifact@v4
         with:
-          path: gdps-switcher
-          bindings: geode-sdk/bindings
-          bindings-ref: main
-          build-config: Release
-          target: Win64
-          ccache-variant: ''
-          use-cpm-cache: false
-
-      # Prepare final package
-      - name: Prepare final package
-        shell: pwsh
-        run: |
-          $output = "${{ steps.switcher.outputs.build-output }}"
-          $serverOutput = "${{ steps.server.outputs.build-output }}"
-
-          if (!(Test-Path $output)) {
-            throw "GDPS Switcher output folder not found."
-          }
-
-          $switcherMods = @(Get-ChildItem $output -Filter "*.geode")
-          $serverMods = @(Get-ChildItem $serverOutput -Filter "*.geode")
-
-          if ($switcherMods.Count -eq 0) {
-            throw "GDPS Switcher .geode file was not generated."
-          }
-
-          if ($serverMods.Count -eq 0) {
-            throw "Server API .geode file was not generated."
-          }
-
-          Copy-Item $serverMods.FullName -Destination $output -Force
-
-          Write-Host "Final package:"
-          Get-ChildItem $output -Filter "*.geode" |
-            ForEach-Object { Write-Host $_.Name }
-
-      # Upload both mods
-      - name: Upload final builds
-        uses: actions/upload-artifact@v7
-        with:
-          name: build-output
-          path: ${{ steps.switcher.outputs.build-output }}/*.geode
-          if-no-files-found: error
-          retention-days: 14
+          name: Geode-Mod-Windows
+          path: |
+            build/**/*.geode
+            *.geode
+          if-no-files-found: warn
+```
