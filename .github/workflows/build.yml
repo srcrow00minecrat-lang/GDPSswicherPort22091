@@ -1,121 +1,75 @@
 
-name: Build GDPS Switcher + Server API (GD 2.2091)
+name: Build GDPS Switcher + Server API (Windows)
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - "**"
+      - main
 
 jobs:
-  # First: build Server API for all platforms
-  server-api:
-    name: Server API (${{ matrix.config.name }})
-    runs-on: ${{ matrix.config.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - { name: Windows, os: windows-latest, target: Win64 }
-          - { name: macOS, os: macos-latest, target: MacOS }
-          - { name: Android32, os: ubuntu-latest, target: Android32 }
-          - { name: Android64, os: ubuntu-latest, target: Android64 }
-          - { name: iOS, os: macos-latest, target: iOS }
+  build:
+    name: Build both mods for Windows
+    runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v7
+      # Download repository
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
+      # Build Server API first
       - name: Build Server API
+        id: server
         uses: geode-sdk/build-geode-mod@main
         with:
           path: server-api
           bindings: geode-sdk/bindings
           bindings-ref: main
-          combine: true
           build-config: Release
-          target: ${{ matrix.config.target }}
+          target: Win64
 
-  # Combine Server API builds
-  server-api-package:
-    name: Package Server API
-    runs-on: ubuntu-latest
-    needs: [server-api]
-    permissions:
-      actions: write
-
-    steps:
-      - uses: geode-sdk/build-geode-mod/combine@main
-        id: build
-
-      - uses: actions/upload-artifact@v7
+      # Upload Server API temporarily
+      - name: Upload Server API
+        uses: actions/upload-artifact@v4
         with:
           name: server-api
-          path: ${{ steps.build.outputs.build-output }}/*.geode
+          path: ${{ steps.server.outputs.build-output }}/*.geode
+          if-no-files-found: error
 
-  # Second: build GDPS Switcher
-  gdps-switcher:
-    name: GDPS Switcher (${{ matrix.config.name }})
-    runs-on: ${{ matrix.config.os }}
-    needs: [server-api-package]
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - { name: Windows, os: windows-latest, target: Win64 }
-          - { name: macOS, os: macos-latest, target: MacOS }
-          - { name: Android32, os: ubuntu-latest, target: Android32 }
-          - { name: Android64, os: ubuntu-latest, target: Android64 }
-          - { name: iOS, os: macos-latest, target: iOS }
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Server API into the build profile
-        uses: actions/download-artifact@v8
+      # Install Server API for the next build
+      - name: Download Server API
+        uses: actions/download-artifact@v4
         with:
           name: server-api
-          path: ${{ (matrix.config.target == 'MacOS' || matrix.config.target == 'iOS') && format('{0}/cli-profile/Contents/geode/mods', github.workspace) || format('{0}/cli-profile/geode/mods', github.workspace) }}
+          path: ${{ github.workspace }}/cli-profile/geode/mods
 
+      # Build GDPS Switcher
       - name: Build GDPS Switcher
+        id: switcher
         uses: geode-sdk/build-geode-mod@main
         with:
           path: gdps-switcher
           bindings: geode-sdk/bindings
           bindings-ref: main
-          combine: true
           build-config: Release
-          target: ${{ matrix.config.target }}
+          target: Win64
 
-  # Final: package both mods
-  package:
-    name: Package everything
-    runs-on: ubuntu-latest
-    needs: [gdps-switcher]
-    permissions:
-      actions: write
+      # Put both mods in the final output folder
+      - name: Prepare final package
+        shell: pwsh
+        run: |
+          $output = "${{ steps.switcher.outputs.build-output }}"
+          $server = "$env:GITHUB_WORKSPACE\cli-profile\geode\mods"
 
-    steps:
-      - name: Download Server API
-        uses: actions/download-artifact@v8
-        with:
-          name: server-api
-          path: server-api-out
+          Copy-Item "$server\*.geode" -Destination $output -Force
 
-      - name: Delete temporary Server API artifact
-        uses: geekyeggo/delete-artifact@v6
-        with:
-          name: server-api
+          Write-Host "Final package contents:"
+          Get-ChildItem $output
 
-      - name: Combine GDPS Switcher builds
-        uses: geode-sdk/build-geode-mod/combine@main
-        id: build
-
-      - name: Add Server API to the output
-        shell: bash
-        run: cp server-api-out/*.geode "${{ steps.build.outputs.build-output }}/"
-
+      # Upload both mods
       - name: Upload final builds
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: build-output
-          path: ${{ steps.build.outputs.build-output }}
+          path: ${{ steps.switcher.outputs.build-output }}/*.geode
+          if-no-files-found: error
