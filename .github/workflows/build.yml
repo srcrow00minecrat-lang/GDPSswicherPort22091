@@ -1,86 +1,239 @@
 ```yaml
-name: Build Geode Mod
+name: Build GDPS Switcher + Server API (GD 2.2091)
+
+# Builds Server API first, then installs it into the
+# Geode profile before building GDPS Switcher.
+# Windows 64-bit only.
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
+
+  push:
+    branches:
+      - "**"
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build Geode Mod (Windows)
+
+  # ==========================================
+  # BUILD SERVER API
+  # ==========================================
+
+  server-api:
+
+    name: Server API (Windows)
+
     runs-on: windows-latest
 
     steps:
-      # Checkout del progetto
+
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Build Server API
+        uses: geode-sdk/build-geode-mod@main
+        id: build
+
         with:
-          submodules: recursive
-          fetch-depth: 0
+          path: server-api
+          bindings: geode-sdk/bindings
+          bindings-ref: main
+          build-config: Release
+          target: Win64
 
-      # Rilevamento piattaforma
-      - name: Detect platform
-        shell: pwsh
-        run: |
-          echo "DEFAULT_TARGET=Win64" >> $env:GITHUB_ENV
+      - name: Upload Server API
+        uses: actions/upload-artifact@v4
 
-      # Pulizia delle installazioni precedenti
-      - name: Clean previous Geode setup
-        shell: pwsh
-        run: |
-          Remove-Item "$env:GITHUB_WORKSPACE/cli-profile" -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item "$env:GITHUB_WORKSPACE/geode-sdk-clone" -Recurse -Force -ErrorAction SilentlyContinue
+        with:
+          name: server-api
+          path: ${{ steps.build.outputs.build-output }}/*.geode
+          if-no-files-found: error
 
-      # Installazione Ninja
-      - name: Install Ninja
-        shell: pwsh
-        run: |
-          curl.exe -L https://github.com/ninja-build/ninja/releases/latest/download/ninja-win.zip -o ninja.zip
-          7z x ninja.zip -oninja
-          echo "$env:GITHUB_WORKSPACE/ninja" >> $env:GITHUB_PATH
 
-      # Aggiornamento LLVM
-      - name: Update LLVM (Windows)
-        shell: pwsh
-        run: |
-          choco upgrade llvm -y
+  # ==========================================
+  # BUILD GDPS SWITCHER
+  # ==========================================
 
-      # Download Geode bindings
-      - name: Download bindings repo
+  gdps-switcher:
+
+    name: GDPS Switcher (Windows)
+
+    runs-on: windows-latest
+
+    needs:
+      - server-api
+
+    steps:
+
+      - name: Checkout repository
         uses: actions/checkout@v4
+
+      # Download outside cli-profile!
+      - name: Download Server API
+        uses: actions/download-artifact@v4
+
         with:
-          repository: geode-sdk/bindings
-          path: bindings-repo
+          name: server-api
+          path: server-api-out
 
-      # Setup bindings environment
-      - name: Setup bindings environment
-        shell: pwsh
-        run: |
-          echo "GEODE_BINDINGS_REPO_PATH=$env:GITHUB_WORKSPACE/bindings-repo" >> $env:GITHUB_ENV
+      # ======================================
+      # SETUP GEODE CLI
+      # ======================================
 
-      # Setup Geode CLI
       - name: Setup CLI
         uses: geode-sdk/cli/.github/actions/setup@main
 
-      # Build Geode Mod
-      - name: Build Geode Mod
-        uses: geode-sdk/build-geode-mod@main
-        with:
-          target: Win64
+      # ======================================
+      # INSTALL NINJA
+      # ======================================
 
-      # Upload compilazione
+      - name: Install Ninja
+        shell: bash
+
+        run: |
+          curl -L https://github.com/ninja-build/ninja/releases/latest/download/ninja-win.zip -o ninja.zip
+
+          7z x ninja.zip -o"$GITHUB_WORKSPACE/ninja"
+
+          echo "$GITHUB_WORKSPACE/ninja" >> "$GITHUB_PATH"
+
+      # ======================================
+      # UPDATE LLVM
+      # ======================================
+
+      - name: Update LLVM (Windows)
+        shell: bash
+
+        run: |
+          choco upgrade llvm -y
+
+      # ======================================
+      # CLEAN OLD GEODE INSTALLATION
+      # ======================================
+
+      - name: Clean Geode setup
+        shell: bash
+
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/cli-profile"
+          rm -rf "$GITHUB_WORKSPACE/geode-sdk-clone"
+
+      # ======================================
+      # SETUP GEODE SDK
+      # ======================================
+
+      - name: Setup Geode SDK
+        shell: bash
+
+        run: |
+          export CLI_PROFILE="$GITHUB_WORKSPACE/cli-profile"
+
+          mkdir -p "$CLI_PROFILE/geode/mods"
+
+          geode profile add --name GithubActions "$CLI_PROFILE/GeometryDash.exe" win
+
+          geode sdk install "$GITHUB_WORKSPACE/geode-sdk-clone"
+
+          export GEODE_SDK="$GITHUB_WORKSPACE/geode-sdk-clone"
+
+          echo "GEODE_SDK=$GEODE_SDK" >> "$GITHUB_ENV"
+
+          geode sdk update 6.0.0
+
+          geode sdk install-binaries --platform win --version 6.0.0
+
+          mkdir -p "$GITHUB_WORKSPACE/cpm-cache"
+
+          echo "CPM_SOURCE_CACHE=$GITHUB_WORKSPACE/cpm-cache" >> "$GITHUB_ENV"
+
+      # ======================================
+      # INSTALL SERVER API INTO GEODE PROFILE
+      # ======================================
+
+      - name: Install Server API into build profile
+        shell: bash
+
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/cli-profile/geode/mods"
+
+          cp "$GITHUB_WORKSPACE"/server-api-out/*.geode \
+             "$GITHUB_WORKSPACE/cli-profile/geode/mods/"
+
+          echo "Server API installed successfully!"
+
+      # ======================================
+      # DOWNLOAD BINDINGS
+      # ======================================
+
+      - name: Download bindings repo
+        uses: actions/checkout@v4
+
+        with:
+          repository: geode-sdk/bindings
+          ref: main
+          path: bindings-repo
+
+      - name: Setup bindings environment
+        shell: bash
+
+        run: |
+          echo "GEODE_BINDINGS_REPO_PATH=$GITHUB_WORKSPACE/bindings-repo" >> "$GITHUB_ENV"
+
+      # ======================================
+      # BUILD GDPS SWITCHER
+      # ======================================
+
+      - name: Run CMake and build
+        shell: bash
+
+        run: |
+          cd "$GITHUB_WORKSPACE/gdps-switcher"
+
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            '-DGEODE_CODEGEN_CMAKE_ARGS=-DCMAKE_C_COMPILER=clang;-DCMAKE_CXX_COMPILER=clang++;-G Ninja' \
+            -G Ninja \
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+            -DGEODE_DONT_INSTALL_MODS=ON \
+            -DGEODE_TARGET_PLATFORM=Win64
+
+          cmake --build build --config Release --parallel
+
+      # ======================================
+      # PACKAGE BOTH MODS
+      # ======================================
+
+      - name: Prepare final build output
+        shell: bash
+
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/build-output"
+
+          cp "$GITHUB_WORKSPACE"/server-api-out/*.geode \
+             "$GITHUB_WORKSPACE/build-output/"
+
+          find "$GITHUB_WORKSPACE/gdps-switcher/build" \
+            -name '*.geode' \
+            -exec cp {} "$GITHUB_WORKSPACE/build-output/" \;
+
+          echo "Final build contents:"
+          ls -lh "$GITHUB_WORKSPACE/build-output"
+
+      # ======================================
+      # UPLOAD FINAL ARTIFACT
+      # ======================================
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
+
         with:
-          name: Geode-Mod-Win64
-          path: |
-            build/**/*.geode
-            *.geode
-          if-no-files-found: warn
+          name: build-output
+          path: build-output/
+          if-no-files-found: error
           retention-days: 14
 ```
-
