@@ -70,6 +70,18 @@ jobs:
           Write-Host $modsPath
           Get-ChildItem $modsPath -Filter "*.geode"
 
+
+      # Remove Ninja installed by the previous build
+      - name: Clean previous Ninja installation
+        shell: pwsh
+        run: |
+          $ninja = Join-Path $env:GITHUB_WORKSPACE "ninja"
+          if (Test-Path $ninja) {
+            Remove-Item $ninja -Recurse -Force
+            Write-Host "Previous Ninja installation removed."
+          }
+
+          
       # Build GDPS Switcher
       - name: Build GDPS Switcher
         id: switcher
