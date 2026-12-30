@@ -1,239 +1,115 @@
-```yaml
 name: Build GDPS Switcher + Server API (GD 2.2091)
 
-# Builds Server API first, then installs it into the
-# Geode profile before building GDPS Switcher.
-# Windows 64-bit only.
+# Builds Server API first, installs it into the build profile so the GDPS Switcher
+# build can find it (Server API 4.1.0 is not on the Geode Index yet), then builds
+# GDPS Switcher. Both combined .geode files end up in the "build-output" artifact.
 
 on:
   workflow_dispatch:
-
   push:
     branches:
       - "**"
 
-permissions:
-  contents: read
-
 jobs:
-
-  # ==========================================
-  # BUILD SERVER API
-  # ==========================================
-
   server-api:
-
-    name: Server API (Windows)
-
-    runs-on: windows-latest
-
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - { name: Windows, os: ubuntu-latest, target: Win64 }
+          - { name: macOS, os: macos-latest, target: MacOS }
+          - { name: Android32, os: ubuntu-latest, target: Android32 }
+          - { name: Android64, os: ubuntu-latest, target: Android64 }
+          - { name: iOS, os: macos-latest, target: iOS }
+    name: Server API (${{ matrix.config.name }})
+    runs-on: ${{ matrix.config.os }}
+    continue-on-error: true
     steps:
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Build Server API
-        uses: geode-sdk/build-geode-mod@main
-        id: build
-
+        uses: hiimjasmine00/build-geode-mod@xwin
         with:
           path: server-api
           bindings: geode-sdk/bindings
           bindings-ref: main
+          combine: true
           build-config: Release
-          target: Win64
+          target: ${{ matrix.config.target }}
 
-      - name: Upload Server API
-        uses: actions/upload-artifact@v4
+  server-api-package:
+    name: Package Server API
+    runs-on: ubuntu-latest
+    needs: ['server-api']
+    permissions:
+      actions: write # lets combine delete the per-platform artifacts so the next stage can reuse their names
+    steps:
+      - uses: geode-sdk/build-geode-mod/combine@main
+        id: build
 
+      - uses: actions/upload-artifact@v4
         with:
           name: server-api
           path: ${{ steps.build.outputs.build-output }}/*.geode
-          if-no-files-found: error
-
-
-  # ==========================================
-  # BUILD GDPS SWITCHER
-  # ==========================================
 
   gdps-switcher:
-
-    name: GDPS Switcher (Windows)
-
-    runs-on: windows-latest
-
-    needs:
-      - server-api
-
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - { name: Windows, os: ubuntu-latest, target: Win64 }
+          - { name: macOS, os: macos-latest, target: MacOS }
+          - { name: Android32, os: ubuntu-latest, target: Android32 }
+          - { name: Android64, os: ubuntu-latest, target: Android64 }
+          - { name: iOS, os: macos-latest, target: iOS }
+    name: GDPS Switcher (${{ matrix.config.name }})
+    runs-on: ${{ matrix.config.os }}
+    needs: ['server-api-package']
+    continue-on-error: true
     steps:
+      - uses: actions/checkout@v4
 
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # Download outside cli-profile!
-      - name: Download Server API
+      # The build action's Geode CLI profile looks for installed mods here
+      - name: Install Server API into the build profile
         uses: actions/download-artifact@v4
+        with:
+          name: server-api
+          path: ${{ github.workspace }}/cli-profile/geode/mods
 
+      - name: Build GDPS Switcher
+        uses: hiimjasmine00/build-geode-mod@xwin
+        with:
+          path: gdps-switcher
+          bindings: geode-sdk/bindings
+          bindings-ref: main
+          combine: true
+          build-config: Release
+          target: ${{ matrix.config.target }}
+
+  package:
+    name: Package everything
+    runs-on: ubuntu-latest
+    needs: ['gdps-switcher']
+    permissions:
+      actions: write
+    steps:
+      # Set Server API aside so combine only sees the switcher's per-platform builds
+      - uses: actions/download-artifact@v4
         with:
           name: server-api
           path: server-api-out
 
-      # ======================================
-      # SETUP GEODE CLI
-      # ======================================
-
-      - name: Setup CLI
-        uses: geode-sdk/cli/.github/actions/setup@main
-
-      # ======================================
-      # INSTALL NINJA
-      # ======================================
-
-      - name: Install Ninja
-        shell: bash
-
-        run: |
-          curl -L https://github.com/ninja-build/ninja/releases/latest/download/ninja-win.zip -o ninja.zip
-
-          7z x ninja.zip -o"$GITHUB_WORKSPACE/ninja"
-
-          echo "$GITHUB_WORKSPACE/ninja" >> "$GITHUB_PATH"
-
-      # ======================================
-      # UPDATE LLVM
-      # ======================================
-
-      - name: Update LLVM (Windows)
-        shell: bash
-
-        run: |
-          choco upgrade llvm -y
-
-      # ======================================
-      # CLEAN OLD GEODE INSTALLATION
-      # ======================================
-
-      - name: Clean Geode setup
-        shell: bash
-
-        run: |
-          rm -rf "$GITHUB_WORKSPACE/cli-profile"
-          rm -rf "$GITHUB_WORKSPACE/geode-sdk-clone"
-
-      # ======================================
-      # SETUP GEODE SDK
-      # ======================================
-
-      - name: Setup Geode SDK
-        shell: bash
-
-        run: |
-          export CLI_PROFILE="$GITHUB_WORKSPACE/cli-profile"
-
-          mkdir -p "$CLI_PROFILE/geode/mods"
-
-          geode profile add --name GithubActions "$CLI_PROFILE/GeometryDash.exe" win
-
-          geode sdk install "$GITHUB_WORKSPACE/geode-sdk-clone"
-
-          export GEODE_SDK="$GITHUB_WORKSPACE/geode-sdk-clone"
-
-          echo "GEODE_SDK=$GEODE_SDK" >> "$GITHUB_ENV"
-
-          geode sdk update 6.0.0
-
-          geode sdk install-binaries --platform win --version 6.0.0
-
-          mkdir -p "$GITHUB_WORKSPACE/cpm-cache"
-
-          echo "CPM_SOURCE_CACHE=$GITHUB_WORKSPACE/cpm-cache" >> "$GITHUB_ENV"
-
-      # ======================================
-      # INSTALL SERVER API INTO GEODE PROFILE
-      # ======================================
-
-      - name: Install Server API into build profile
-        shell: bash
-
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/cli-profile/geode/mods"
-
-          cp "$GITHUB_WORKSPACE"/server-api-out/*.geode \
-             "$GITHUB_WORKSPACE/cli-profile/geode/mods/"
-
-          echo "Server API installed successfully!"
-
-      # ======================================
-      # DOWNLOAD BINDINGS
-      # ======================================
-
-      - name: Download bindings repo
-        uses: actions/checkout@v4
-
+      - uses: geekyeggo/delete-artifact@v6
         with:
-          repository: geode-sdk/bindings
-          ref: main
-          path: bindings-repo
+          name: server-api
 
-      - name: Setup bindings environment
-        shell: bash
+      - uses: geode-sdk/build-geode-mod/combine@main
+        id: build
 
-        run: |
-          echo "GEODE_BINDINGS_REPO_PATH=$GITHUB_WORKSPACE/bindings-repo" >> "$GITHUB_ENV"
+      - name: Add Server API to the output
+        run: cp server-api-out/*.geode "${{ steps.build.outputs.build-output }}/"
 
-      # ======================================
-      # BUILD GDPS SWITCHER
-      # ======================================
-
-      - name: Run CMake and build
-        shell: bash
-
-        run: |
-          cd "$GITHUB_WORKSPACE/gdps-switcher"
-
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-            '-DGEODE_CODEGEN_CMAKE_ARGS=-DCMAKE_C_COMPILER=clang;-DCMAKE_CXX_COMPILER=clang++;-G Ninja' \
-            -G Ninja \
-            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
-            -DGEODE_DONT_INSTALL_MODS=ON \
-            -DGEODE_TARGET_PLATFORM=Win64
-
-          cmake --build build --config Release --parallel
-
-      # ======================================
-      # PACKAGE BOTH MODS
-      # ======================================
-
-      - name: Prepare final build output
-        shell: bash
-
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/build-output"
-
-          cp "$GITHUB_WORKSPACE"/server-api-out/*.geode \
-             "$GITHUB_WORKSPACE/build-output/"
-
-          find "$GITHUB_WORKSPACE/gdps-switcher/build" \
-            -name '*.geode' \
-            -exec cp {} "$GITHUB_WORKSPACE/build-output/" \;
-
-          echo "Final build contents:"
-          ls -lh "$GITHUB_WORKSPACE/build-output"
-
-      # ======================================
-      # UPLOAD FINAL ARTIFACT
-      # ======================================
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-
+      - uses: actions/upload-artifact@v4
         with:
           name: build-output
-          path: build-output/
-          if-no-files-found: error
-          retention-days: 14
-```
+          path: ${{ steps.build.outputs.build-output }}
