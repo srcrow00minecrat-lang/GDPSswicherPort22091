@@ -81,6 +81,23 @@ jobs:
             Write-Host "Previous Ninja installation removed."
           }
 
+      # Clean tools installed by the previous build
+      - name: Clean previous build tools
+        shell: pwsh
+        run: |
+          $folders = @(
+            "ninja",
+            "my-epic-geode-cli"
+          )
+
+          foreach ($folder in $folders) {
+            $path = Join-Path $env:GITHUB_WORKSPACE $folder
+
+            if (Test-Path $path) {
+              Remove-Item $path -Recurse -Force
+              Write-Host "Removed: $folder"
+            }
+          }
           
       # Build GDPS Switcher
       - name: Build GDPS Switcher
