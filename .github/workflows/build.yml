@@ -3,39 +3,84 @@ name: Build Geode Mod
 
 on:
   push:
-    branches:
-      - main
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    name: Build Windows 64-bit
+    name: Build Geode Mod (Windows)
     runs-on: windows-latest
 
     steps:
+      # Checkout del progetto
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
 
+      # Rilevamento piattaforma
+      - name: Detect platform
+        shell: pwsh
+        run: |
+          echo "DEFAULT_TARGET=Win64" >> $env:GITHUB_ENV
+
+      # Pulizia delle installazioni precedenti
       - name: Clean previous Geode setup
         shell: pwsh
         run: |
           Remove-Item "$env:GITHUB_WORKSPACE/cli-profile" -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item "$env:GITHUB_WORKSPACE/geode-sdk-clone" -Recurse -Force -ErrorAction SilentlyContinue
 
+      # Installazione Ninja
+      - name: Install Ninja
+        shell: pwsh
+        run: |
+          curl.exe -L https://github.com/ninja-build/ninja/releases/latest/download/ninja-win.zip -o ninja.zip
+          7z x ninja.zip -oninja
+          echo "$env:GITHUB_WORKSPACE/ninja" >> $env:GITHUB_PATH
+
+      # Aggiornamento LLVM
+      - name: Update LLVM (Windows)
+        shell: pwsh
+        run: |
+          choco upgrade llvm -y
+
+      # Download Geode bindings
+      - name: Download bindings repo
+        uses: actions/checkout@v4
+        with:
+          repository: geode-sdk/bindings
+          path: bindings-repo
+
+      # Setup bindings environment
+      - name: Setup bindings environment
+        shell: pwsh
+        run: |
+          echo "GEODE_BINDINGS_REPO_PATH=$env:GITHUB_WORKSPACE/bindings-repo" >> $env:GITHUB_ENV
+
+      # Setup Geode CLI
+      - name: Setup CLI
+        uses: geode-sdk/cli/.github/actions/setup@main
+
+      # Build Geode Mod
       - name: Build Geode Mod
         uses: geode-sdk/build-geode-mod@main
         with:
           target: Win64
 
-      - name: Upload mod
+      # Upload compilazione
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Geode-Mod-Windows
+          name: Geode-Mod-Win64
           path: |
             build/**/*.geode
             *.geode
           if-no-files-found: warn
+          retention-days: 14
 ```
+
