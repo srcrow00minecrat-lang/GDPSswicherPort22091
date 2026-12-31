@@ -23,12 +23,12 @@ jobs:
           - { name: iOS, os: macos-latest, target: iOS }
     name: Server API (${{ matrix.config.name }})
     runs-on: ${{ matrix.config.os }}
-    continue-on-error: true
+    continue-on-error: false
     steps:
       - uses: actions/checkout@v4
 
       - name: Build Server API
-        uses: hiimjasmine00/build-geode-mod@xwin
+        uses: geode-sdk/build-geode-mod@main
         with:
           path: server-api
           bindings: geode-sdk/bindings
@@ -65,7 +65,7 @@ jobs:
     name: GDPS Switcher (${{ matrix.config.name }})
     runs-on: ${{ matrix.config.os }}
     needs: ['server-api-package']
-    continue-on-error: true
+    continue-on-error: false
     steps:
       - uses: actions/checkout@v4
 
@@ -77,7 +77,7 @@ jobs:
           path: ${{ github.workspace }}/cli-profile/geode/mods
 
       - name: Build GDPS Switcher
-        uses: hiimjasmine00/build-geode-mod@xwin
+        uses: geode-sdk/build-geode-mod@main
         with:
           path: gdps-switcher
           bindings: geode-sdk/bindings
